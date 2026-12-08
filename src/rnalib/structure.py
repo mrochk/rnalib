@@ -6,11 +6,10 @@ from typing import Optional, Tuple
 
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
-from matplotlib.patches import Arc, Circle
-from matplotlib.collections import PatchCollection
+from matplotlib.patches import Arc
 
 from rnalib.sequence import Sequence
-from rnalib.constants import SEQUENCE_MAX_PRINT_LENGTH
+from rnalib.constants import *
 
 def is_valid_bpp(bpp: Tensor) -> bool:
     if bpp.ndim != 2: return False # is a matrix
@@ -42,8 +41,6 @@ def dotbracket_to_bpp(dotbracket: str) -> Tensor:
         i, j = torch.tensor(pairs, dtype=torch.long).T
         bpp[i, j] = bpp[j, i] = 1
     return bpp
-
-BRACKETS = [("(", ")"), ("[", "]"), ("{", "}"), ("<", ">")] + [(chr(c), chr(c + 32)) for c in range(ord("A"), ord("Z") + 1)]
 
 def bpp_to_pairs(bpp: Tensor, th: float = 0.5) -> list[tuple[int, int]]:
     probs = torch.triu(bpp.float(), diagonal=1)
@@ -84,10 +81,8 @@ def bpp_to_dotbracket(bpp: Tensor, th: float = 0.5) -> str:
     pairs = bpp_to_pairs(bpp, th)
     levels = pairs_to_levels(pairs)
     assert max(levels, default=0) < len(BRACKETS), 'too many pseudoknot levels for dot-bracket notation'
-
     chars = ['.'] * bpp.shape[0]
-    for (i, j), level in zip(pairs, levels):
-        chars[i], chars[j] = BRACKETS[level]
+    for (i, j), level in zip(pairs, levels): chars[i], chars[j] = BRACKETS[level]
     return ''.join(chars)
 
 class Structure:
@@ -122,10 +117,48 @@ class Structure:
             return f'Structure(family={self.sequence.family}, name={self.sequence.name}, size=({self.bpp.shape[0]}x{self.bpp.shape[1]}), dtype={self.bpp.dtype}, seq={self.sequence[:SEQUENCE_MAX_PRINT_LENGTH]}...)'
         return f'Structure(family={self.sequence.family}, name={self.sequence.name}, size=({self.bpp.shape[0]}x{self.bpp.shape[1]}), dtype={self.bpp.dtype}, seq={self.sequence[:SEQUENCE_MAX_PRINT_LENGTH]})'
 
+    def is_probabilistic(self) -> bool:
+        return self.bpp.is_floating_point() and not ((self.bpp == 0) | (self.bpp == 1)).all().item()
+
+    def confidence(self, th: float = 0.5) -> Tensor:
+        probs = self.bpp.float()
+        conf = 1 - probs.sum(dim=1)
+        for i, j in self.to_pairs(th): conf[i] = conf[j] = probs[i, j]
+        return conf.clamp(0, 1)
+
+    # plotting ##########################################################################################
+
     def plot_matrix(self, ax: Optional[Axes] = None, **kwargs) -> Axes:
         if ax is None: ax = plt.gca()
         if 'cmap' not in kwargs: ax.matshow(self.bpp.float().numpy(force=True), cmap='Blues', **kwargs)
         else: ax.matshow(self.bpp.float().numpy(force=True), **kwargs)
+        return ax
+
+    def plot_squiggle(self, ax: Optional[Axes] = None, th: float = 0.5) -> Axes:
+        if ax is None: ax = plt.gca()
+        n = len(self.sequence)
+        pairs = self.to_pairs(th)
+        levels = pairs_to_levels(pairs)
+        nested = [p for p, level in zip(pairs, levels) if level == 0]
+        knots = [p for p, level in zip(pairs, levels) if level > 0]
+        xy = pairs_to_squiggle_coords(nested, n).numpy()
+        bpp = self.bpp.float().numpy(force=True)
+
+        ax.set_facecolor(BG_COLOR)
+        ax.plot(xy[:, 0], xy[:, 1], color=LINE_COLOR, lw=0.3, zorder=1)  # backbone
+        for i, j in nested: ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=BOND_COLOR, lw=0.4, alpha=float(bpp[i, j]), zorder=1)
+        for i, j in knots: ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=PSEUDOKNOT_COLOR, lw=0.4, linestyle='--', alpha=float(bpp[i, j]), zorder=1)
+        size = max(0.3, 300 / max(n, 1))
+        if self.is_probabilistic():
+            confidence = (1 - bpp.sum(axis=1)).clip(0, 1)  # unpaired probability
+            for i, j in pairs: confidence[i] = confidence[j] = bpp[i, j]
+            ax.scatter(xy[:, 0], xy[:, 1], c=confidence, cmap=CONFIDENCE_CMAP, vmin=0, vmax=1, s=size, linewidths=0, zorder=2)
+        else: ax.scatter(xy[:, 0], xy[:, 1], color=BASE_COLOR, s=size, linewidths=0, zorder=2)
+        ax.set_aspect('equal', adjustable='datalim')  # square box like the matrices; drawing centered inside
+        ax.set_box_aspect(1)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for spine in ax.spines.values(): spine.set_visible(False)  # not axis('off'): keeps any y-label
         return ax
 
     def plot_arc(self, ax: Optional[Axes] = None, th: float = 0.5, **kwargs) -> Axes:
@@ -158,65 +191,4 @@ class Structure:
         ax.set_yticks([])
         ax.tick_params(axis='x', length=0)
         for spine in ax.spines.values(): spine.set(visible=True, color='black', linewidth=0.8)
-        return ax
-
-    def is_probabilistic(self) -> bool:
-        return self.bpp.is_floating_point() and not ((self.bpp == 0) | (self.bpp == 1)).all().item()
-
-    def confidence(self, th: float = 0.5) -> Tensor:
-        probs = self.bpp.float()
-        conf = 1 - probs.sum(dim=1)
-        for i, j in self.to_pairs(th): conf[i] = conf[j] = probs[i, j]
-        return conf.clamp(0, 1)
-
-    def plot_squiggle(self, ax: Optional[Axes] = None, th: float = 0.5, **kwargs) -> Axes:
-
-        if ax is None: ax = plt.gca()
-        L = len(self.sequence)
-        pairs = self.to_pairs(th)
-        levels = pairs_to_levels(pairs)
-        probs = self.bpp.float()
-        xy = pairs_to_squiggle_coords([p for p, level in zip(pairs, levels) if level == 0], L).numpy()
-        kwargs.setdefault('linewidth', 1.0)
-
-        ax.plot(xy[:, 0], xy[:, 1], **{'color': 'gray', 'zorder': 1, **kwargs})
-        for (i, j), level in zip(pairs, levels):
-            nested = level == 0
-            ax.plot(xy[[i, j], 0], xy[[i, j], 1],
-                    **{'color': 'tab:blue' if nested else 'tab:red', 'linestyle': '-' if nested else '--',
-                       'alpha': probs[i, j].item(), 'zorder': 2, **kwargs})
-
-        show_sequence = L <= 150
-        show_confidence = self.is_probabilistic()
-        bond = float(np.median(np.linalg.norm(np.diff(xy, axis=0), axis=1))) if L > 1 else 1.0
-        radius = (0.38 if show_sequence else 0.25) * bond
-        nodes = None
-        if show_confidence or show_sequence:
-            nodes = PatchCollection([Circle((x, y), radius) for x, y in xy], edgecolors='gray', linewidths=0.5, zorder=3)
-            if show_confidence:
-                nodes.set_array(self.confidence(th).numpy(force=True))
-                nodes.set_cmap('RdYlGn')
-                nodes.set_clim(0, 1)
-            else: nodes.set_facecolor('white')
-            ax.add_collection(nodes)
-
-        margin = 1.5 * bond
-        ax.set_xlim(xy[:, 0].min() - margin, xy[:, 0].max() + margin)
-        ax.set_ylim(xy[:, 1].min() - margin, xy[:, 1].max() + margin)
-        ax.set_aspect('equal')
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for spine in ax.spines.values(): spine.set(visible=True, color='black', linewidth=0.8)
-
-        if show_sequence and nodes is not None:
-            ax.apply_aspect() # font size fitted to the circles at the current axes size
-            points_per_unit = (ax.transData.transform((radius, 0)) - ax.transData.transform((0, 0)))[0] * 72 / ax.figure.dpi
-            fontsize = min(1.3 * points_per_unit, 10)
-            if show_confidence: # white letters on dark nodes
-                rgb = nodes.cmap(nodes.norm(nodes.get_array()))[:, :3]
-                text_colors = ['white' if 0.299 * r + 0.587 * g + 0.114 * b < 0.5 else 'black' for r, g, b in rgb]
-            else: text_colors = ['black'] * L
-            for (x, y), base, color in zip(xy, self.sequence[:], text_colors):
-                ax.text(x, y, base, ha='center', va='center', fontsize=fontsize, family='monospace', color=color, zorder=4)
-        if L: ax.annotate("5'", xy[0], xytext=(-10, -10), textcoords='offset points', ha='center', va='center', fontsize='small')
         return ax
