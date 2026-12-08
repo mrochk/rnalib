@@ -1,10 +1,7 @@
 from rnalib.sequence import Sequence
+from rnalib.structure import Structure
+from rnalib.datasets import load_RivasTestSetB
 
 def main() -> None:
-    rna = Sequence(
-        'AACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCCGCGCGCGUCGCUGCUGC',
-    )
-    rna2 = Sequence(
-        'AACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCACGCGCGCGUCGCUGCUGCCGCGCGCGUCGCUGCUGC',
-    )
-    print(rna == rna2)
+    dataset = load_RivasTestSetB()
+    print(dataset[0])

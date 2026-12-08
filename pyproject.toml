@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Package for manipulating and plotting RNA sequences."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "datasets>=5.2.0",
+    "torch>=2.15.0",
+]
 
 [project.scripts]
 rnalib = "rnalib:main"
